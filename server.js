@@ -52,6 +52,7 @@ app.get("/api", async (_, res) =>
     mail: await db.list("sent"),
   }),
 );
+if (process.env.PUBLIC_DEMO) app.use("/api", (_, res) => res.sendStatus(405));
 app.post("/api/transactions", async ({ body: b }, res) => {
   if (!validate(b)) return res.sendStatus(400);
   const { title, date, amount, category } = b,

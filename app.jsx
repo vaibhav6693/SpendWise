@@ -12,7 +12,7 @@ import {
   Mail,
   SlidersHorizontal,
 } from "lucide-react";
-import { categories, money, today, totals } from "./ledger.js";
+import { categories, money, today, totals, due, validate } from "./ledger.js";
 const colors = [
   "#0f846b",
   "#efac57",
@@ -81,6 +81,40 @@ function App() {
   async function request(path = "", method = "GET", body) {
     try {
       setError("");
+      if (PUBLIC_DEMO) {
+        const key = "ledger-demo-v1";
+        const saved = sessionStorage.getItem(key);
+        const state = saved
+          ? JSON.parse(saved)
+          : await (await fetch("/api")).json();
+        if (method === "POST") {
+          if (!validate(body)) throw Error();
+          const row = {
+            ...body,
+            id: crypto.randomUUID(),
+            recurring: body.recurring && body.category !== "Income",
+          };
+          state.rows.push(row);
+          if (due(row, today()))
+            state.mail.push({
+              id: row.id,
+              subject: "Payment due · " + row.title,
+              text: money(row.amount) + " due today",
+              mode: "Preview",
+            });
+        } else if (method === "DELETE") {
+          state.rows = state.rows.filter((r) => r.id !== path.split("/").pop());
+        } else if (method === "PUT") {
+          state.budgets = [
+            ...state.budgets.filter((b) => b.month !== body.month),
+            body,
+          ];
+        }
+        sessionStorage.setItem(key, JSON.stringify(state));
+        set(state);
+        dialog.current.close();
+        return;
+      }
       const res = await fetch("/api" + path, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -127,6 +161,12 @@ function App() {
   }
   return (
     <main>
+      {PUBLIC_DEMO && (
+        <small>
+          Demo · Sample finances. Changes stay in this tab. Emails are previews
+          only.
+        </small>
+      )}
       <header>
         <div className="logo">
           <Wallet />

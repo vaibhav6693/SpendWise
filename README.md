@@ -26,3 +26,7 @@ SQLite works out of the box. For MongoDB, set `MONGO_URI=mongodb://127.0.0.1:270
 ## Trade-offs
 
 Designed for one local user and one process. No user authentication. Keep the server on loopback. Reports are snapshots and do not backfill missed reminders. A crash between sending mail and recording delivery could cause a duplicate. For larger datasets, move aggregation into indexed database queries and use a durable job queue.
+
+## Hosted demo
+
+The Docker build enables PUBLIC_DEMO. Each tab gets a private sessionStorage copy of the sample ledger. The server rejects writes and the demo only previews mail. Run locally for the full database and scheduled reminder workflow.
