@@ -2,7 +2,7 @@
 
 An account-based INR finance tracker with a React dashboard, Express API and Chart.js.
 
-[Open SpendWise](https://spendwise-production-382bdb2e.up.railway.app)
+**[Live demo ↗](https://spendwise-production-382bdb2e.up.railway.app)** &nbsp; · &nbsp; [Run locally](#run-locally) &nbsp; · &nbsp; [Test runs](https://github.com/vaibhav6693/SpendWise/actions/workflows/test.yml)
 
 ![SpendWise sign-in page](preview.jpg)
 
@@ -13,6 +13,22 @@ An account-based INR finance tracker with a React dashboard, Express API and Cha
 3. Log out, create a second account and check its empty ledger. Sign back in to the first account to see its entries again.
 
 The public demo runs a single service with SQLite on temporary storage. A redeploy can erase accounts and entries. Use test data only. Old anonymous demo data is never imported. Public email reminders and summaries appear as previews in the account's Outbox.
+
+## How account data stays separate
+
+```mermaid
+flowchart TD
+    A["React dashboard"] --> B["Express API"]
+    B --> C{"Valid session?"}
+    C -->|No| D["Return 401"]
+    C -->|Yes| E["Select ledger by server-side account ID"]
+    E --> F["Transactions and budgets"]
+    E --> G["Reminder and report outbox"]
+    F --> H["SQLite or MongoDB"]
+    G --> H
+```
+
+**Read the code** · [Sessions](auth.js) · [Ledger calculations](ledger.js) · [Scheduler](mail.js) · [Isolation tests](auth.test.js)
 
 ## Run locally
 
