@@ -12,7 +12,7 @@ import {
   Mail,
   SlidersHorizontal,
 } from "lucide-react";
-import { categories, money, today, totals, due, validate } from "./ledger.js";
+import { categories, money, today, totals } from "./ledger.js";
 const colors = [
   "#0f846b",
   "#efac57",
@@ -71,8 +71,168 @@ function Graph({ type, labels, data }) {
   );
 }
 function App() {
-  const [db, set] = useState({ rows: [], budgets: [], mail: [] }),
-    [month, setMonth] = useState(today().slice(0, 7)),
+  const [data, setData] = useState(null),
+    [loading, setLoading] = useState(true),
+    [signup, mode] = useState(false),
+    [error, notify] = useState(""),
+    [busy, wait] = useState(false);
+  const headers = {
+    "Content-Type": "application/json",
+    "X-SpendWise": "1",
+    "X-Account": data?.id || "",
+  };
+  async function refresh() {
+    try {
+      const res = await fetch("/api", { cache: "no-store" });
+      if (res.status === 401) {
+        setData(null);
+        return;
+      }
+      if (!res.ok) throw Error();
+      setData(await res.json());
+    } catch {
+      notify("Connection failed. Refresh to try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+  async function authenticate(e) {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    wait(true);
+    notify("");
+    try {
+      const res = await fetch(signup ? "/api/signup" : "/api/login", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      if (!res.ok)
+        return notify((await res.json()).error || "Please try again.");
+      await refresh();
+    } catch {
+      notify("Unable to connect. Please try again.");
+    } finally {
+      wait(false);
+    }
+  }
+  async function logout() {
+    try {
+      const res = await fetch("/api/logout", { method: "POST", headers });
+      if (!res.ok && res.status !== 401) throw Error();
+      mode(false);
+      notify("");
+      setData(null);
+    } catch {
+      alert("Could not sign out. Please try again.");
+    }
+  }
+  if (loading) return <main>Opening SpendWise…</main>;
+  if (data)
+    return (
+      <Dashboard
+        key={data.id}
+        db={data}
+        refresh={refresh}
+        headers={headers}
+        logout={logout}
+      />
+    );
+  return (
+    <main className="auth">
+      <section className="access">
+        <div className="intro">
+          <div className="logo">
+            <Wallet />
+            SpendWise
+          </div>
+          <div>
+            <h1>
+              See where your
+              <br />
+              money goes.
+            </h1>
+            <p>
+              Track daily expenses, plan monthly budgets and follow your savings
+              in rupees.
+            </p>
+          </div>
+          <div className="art" aria-hidden="true">
+            {[30, 46, 35, 60, 55, 78, 68, 95].map((h, i) => (
+              <i key={i} style={{ height: h + "%" }} />
+            ))}
+          </div>
+        </div>
+        <div className="panel">
+          <h1>{signup ? "Create account" : "Welcome back"}</h1>
+          <p>
+            {signup
+              ? "Start with a clean ledger and set your own budget."
+              : "Sign in to view your transactions and budgets."}
+          </p>
+          <form key={String(signup)} onSubmit={authenticate}>
+            <label>
+              Username
+              <input
+                name="username"
+                autoComplete="username"
+                required
+                pattern="[a-zA-Z0-9_]{3,24}"
+                title="3–24 letters, numbers or underscores"
+                placeholder="Your username"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                name="password"
+                required
+                type="password"
+                minLength={8}
+                maxLength={128}
+                autoComplete={signup ? "new-password" : "current-password"}
+                placeholder="At least 8 characters"
+              />
+            </label>
+            {error && (
+              <p role="alert" className="error">
+                {error}
+              </p>
+            )}
+            <button disabled={busy} className="primary">
+              {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+            </button>
+          </form>
+          <button
+            className="switch"
+            disabled={busy}
+            onClick={() => {
+              mode(!signup);
+              notify("");
+            }}
+          >
+            {signup
+              ? "Already registered? Sign in"
+              : "New here? Create account"}
+          </button>
+          {PUBLIC_DEMO && (
+            <small>
+              Portfolio demo · Use a unique test password and fictional data.
+              Storage may reset on redeploy.
+            </small>
+          )}
+        </div>
+      </section>
+    </main>
+  );
+}
+function Dashboard({ db, refresh, headers, logout }) {
+  const [month, setMonth] = useState(today().slice(0, 7)),
     [view, setView] = useState("line"),
     [modal, setModal] = useState(""),
     [q, setQuery] = useState(""),
@@ -81,60 +241,29 @@ function App() {
   async function request(path = "", method = "GET", body) {
     try {
       setError("");
-      if (PUBLIC_DEMO) {
-        const key = "ledger-demo-v1";
-        const saved = sessionStorage.getItem(key);
-        const state = saved
-          ? JSON.parse(saved)
-          : await (await fetch("/api")).json();
-        if (method === "POST") {
-          if (!validate(body)) throw Error();
-          const row = {
-            ...body,
-            id: crypto.randomUUID(),
-            recurring: body.recurring && body.category !== "Income",
-          };
-          state.rows.push(row);
-          if (due(row, today()))
-            state.mail.push({
-              id: row.id,
-              subject: "Payment due · " + row.title,
-              text: money(row.amount) + " due today",
-              mode: "Preview",
-            });
-        } else if (method === "DELETE") {
-          state.rows = state.rows.filter((r) => r.id !== path.split("/").pop());
-        } else if (method === "PUT") {
-          state.budgets = [
-            ...state.budgets.filter((b) => b.month !== body.month),
-            body,
-          ];
-        }
-        sessionStorage.setItem(key, JSON.stringify(state));
-        set(state);
-        dialog.current.close();
-        return;
-      }
       const res = await fetch("/api" + path, {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw Error();
-      if (method === "GET") set(await res.json());
-      else {
-        dialog.current.close();
-        await request();
+      if (res.status === 401 || res.status === 409) {
+        await refresh();
+        return;
       }
+      if (!res.ok) throw Error();
+      dialog.current.close();
+      if (body?.date) {
+        setMonth(body.date.slice(0, 7));
+        setQuery("");
+      }
+      await refresh();
     } catch {
       setError("Could not save or load data. Check the values and connection.");
     }
   }
-  useEffect(() => {
-    request();
-  }, []);
+
   const { income, spent, net, byCategory } = totals(db.rows, month),
-    budget = db.budgets.find((b) => b.month === month)?.amount || 4000000;
+    budget = db.budgets.find((b) => b.month === month)?.amount;
   const months = Array.from({ length: 6 }, (_, i) =>
     new Date(Date.UTC(+month.slice(0, 4), +month.slice(5) - 6 + i, 1))
       .toISOString()
@@ -161,12 +290,6 @@ function App() {
   }
   return (
     <main>
-      {PUBLIC_DEMO && (
-        <small>
-          Demo · Sample finances. Changes stay in this tab. Emails are previews
-          only.
-        </small>
-      )}
       <header>
         <div className="logo">
           <Wallet />
@@ -177,7 +300,8 @@ function App() {
             <Mail />
             Outbox
           </button>
-          <span className="avatar">VC</span>
+          <b>{db.name}</b>
+          <button onClick={logout}>Log out</button>
         </div>
       </header>
       <div className="row">
@@ -218,11 +342,19 @@ function App() {
               <SlidersHorizontal />
             </button>
           </div>
-          <progress max={budget} value={spent} />
-          <small>
-            {money(Math.abs(budget - spent))}{" "}
-            {budget >= spent ? "left" : "over"} of {money(budget)}
-          </small>
+          {budget ? (
+            <>
+              <progress max={budget} value={spent} />
+              <small>
+                {money(Math.abs(budget - spent))}{" "}
+                {budget >= spent ? "left" : "over"} of {money(budget)}
+              </small>
+            </>
+          ) : (
+            <button className="setup" onClick={() => open("Budget")}>
+              Set monthly budget
+            </button>
+          )}
         </section>
       </div>
       <div className="charts">
@@ -287,6 +419,13 @@ function App() {
             </a>
           </div>
         </div>
+        {!rows.length && (
+          <p className="empty">
+            {q
+              ? "No matching transactions."
+              : "No transactions this month. Add income or an expense to get started."}
+          </p>
+        )}
         {rows.map((r) => (
           <div className="item" key={r.id}>
             <b>
@@ -315,68 +454,76 @@ function App() {
           <h2>{modal}</h2>
           <button onClick={() => dialog.current.close()}>×</button>
         </div>
-        {modal === "Outbox"
-          ? db.mail.map((m) => (
+        {modal === "Outbox" ? (
+          !db.mail.length ? (
+            <p className="empty">No reminders or reports yet.</p>
+          ) : (
+            db.mail.map((m) => (
               <article key={m.id}>
                 <h3>{m.subject}</h3>
                 <small>{m.mode}</small>
                 <p style={{ whiteSpace: "pre-line" }}>{m.text}</p>
               </article>
             ))
-          : modal && (
-              <form key={modal} onSubmit={submit}>
-                {modal !== "Budget" && (
-                  <>
-                    <label>
-                      Description
-                      <input
-                        required
-                        name="title"
-                        maxLength="65"
-                        pattern=".*\S.*"
-                      />
-                    </label>
-                    <label>
-                      Category
-                      <select name="category">
-                        {categories.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Date
-                      <input
-                        name="date"
-                        type="date"
-                        required
-                        defaultValue={
-                          today().startsWith(month) ? today() : month + "-01"
-                        }
-                      />
-                    </label>
-                    <div>
-                      <input type="checkbox" id="rec" name="recurring" />{" "}
-                      Monthly expense reminder
-                    </div>
-                  </>
-                )}
-                <label>
-                  Amount (₹)
-                  <input
-                    required
-                    name="amount"
-                    type="number"
-                    step=".01"
-                    min=".01"
-                    max="1000000000"
-                    defaultValue={modal === "Budget" ? budget / 100 : ""}
-                  />
-                </label>
-                <button className="primary">Save</button>
-                {error}
-              </form>
-            )}
+          )
+        ) : (
+          modal && (
+            <form key={modal} onSubmit={submit}>
+              {modal !== "Budget" && (
+                <>
+                  <label>
+                    Description
+                    <input
+                      required
+                      name="title"
+                      maxLength="65"
+                      pattern=".*\S.*"
+                    />
+                  </label>
+                  <label>
+                    Category
+                    <select name="category">
+                      {categories.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Date
+                    <input
+                      name="date"
+                      type="date"
+                      required
+                      defaultValue={
+                        today().startsWith(month) ? today() : month + "-01"
+                      }
+                    />
+                  </label>
+                  <div>
+                    <input type="checkbox" id="rec" name="recurring" /> Monthly
+                    expense reminder
+                  </div>
+                </>
+              )}
+              <label>
+                Amount (₹)
+                <input
+                  required
+                  name="amount"
+                  type="number"
+                  step=".01"
+                  min=".01"
+                  max="1000000000"
+                  defaultValue={
+                    modal === "Budget" && budget ? budget / 100 : ""
+                  }
+                />
+              </label>
+              <button className="primary">Save</button>
+              {error}
+            </form>
+          )
+        )}
       </dialog>
     </main>
   );

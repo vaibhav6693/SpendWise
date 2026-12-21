@@ -1,21 +1,22 @@
 import nodemailer from "nodemailer";
-import { mkdir, writeFile } from "node:fs/promises";
+
 import { totals, money, due, today } from "./ledger.js";
-export async function runJobs(db, day = today()) {
+export async function runJobs(db, day = today(), owner) {
   const rows = await db.list("transactions");
   const { SMTP_URL, MAIL_TO, MAIL_FROM } = process.env;
   const transport =
-    SMTP_URL && MAIL_TO && MAIL_FROM
+    !process.env.PUBLIC_DEMO &&
+    owner &&
+    owner === process.env.MAIL_OWNER &&
+    SMTP_URL &&
+    MAIL_TO &&
+    MAIL_FROM
       ? nodemailer.createTransport(SMTP_URL)
       : null;
   async function send(id, subject, text) {
     if (await db.get("sent", id)) return;
     if (transport)
       await transport.sendMail({ to: MAIL_TO, from: MAIL_FROM, subject, text });
-    else {
-      await mkdir("outbox", { recursive: true });
-      await writeFile("outbox/" + id + ".txt", subject + "\n" + text);
-    }
     await db.put("sent", id, {
       id,
       subject,
@@ -27,15 +28,16 @@ export async function runJobs(db, day = today()) {
     .toISOString()
     .slice(0, 7);
   const t = totals(rows, month);
-  await send(
-    month,
-    "Monthly report · " + month,
-    [
-      "Income " + money(t.income),
-      "Expenses " + money(t.spent),
-      "Net " + money(t.net),
-    ].join("\n"),
-  );
+  if (rows.some((row) => row.date.startsWith(month)))
+    await send(
+      month,
+      "Monthly report · " + month,
+      [
+        "Income " + money(t.income),
+        "Expenses " + money(t.spent),
+        "Net " + money(t.net),
+      ].join("\n"),
+    );
   for (const r of rows.filter((r) => due(r, day)))
     await send(
       day + "-" + r.id,
